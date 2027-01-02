@@ -1,7 +1,7 @@
 {
   "id": "ted_hud",
   "title": "Ted HUD",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "vendor": "custom",
   "loggingId": "OTED",
   "mguAppStartType": "autostart",
@@ -41,6 +41,11 @@
     "de.bmw.infotainment.controlelements.SteeringWheelPushButton": {
       "_optional": "changing the page with the steering wheel",
       "statusSpecialFunctionButton": "rs"
+    },
+    "de.bmw.infrastructure.VehicleCondition": {
+      "_optional": "the car locked and left: everything stops, so it can sleep",
+      "VehicleCondition": "s",
+      "vehicleConditionNoCrc": "s"
     }
   },
   "screens": [
@@ -173,6 +178,26 @@
       "label": "胎壓與溫度異常提醒",
       "type": "bool",
       "default": true
+    },
+    {
+      "key": "tripReset",
+      "label": "行程自動歸零",
+      "type": "choice",
+      "default": "30",
+      "options": [
+        [
+          "30",
+          "停車 30 分鐘後"
+        ],
+        [
+          "240",
+          "停車 4 小時後"
+        ],
+        [
+          "0",
+          "關閉"
+        ]
+      ]
     },
     {
       "key": "welcome",

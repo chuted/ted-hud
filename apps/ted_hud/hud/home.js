@@ -51,7 +51,7 @@ function pill(cv, x, y, w, h, label, on) {
 function create(o) {
     const { ctx, record, FS, G } = o;
     const T = { top: tile(record, 1024, 44), line: tile(record, 1024, 300), names: tile(record, 150, 470), hud: tile(record, 1024, 40), seg: tile(record, SEG.w, SEG.h), nav: tile(record, 560, SEG.h),
-        ctl: tile(record, 880, 500), cap: tile(record, 760, 36), foot: tile(record, 880, SEG.h), setL: tile(record, 850, 500), setR: tile(record, 850, 500), done: tile(record, 270, SEG.h) };
+        ctl: tile(record, 880, 500), cap: tile(record, 760, 36), foot: tile(record, 880, SEG.h), zero: tile(record, 150, 56), setL: tile(record, 850, 500), setR: tile(record, 850, 500), done: tile(record, 270, SEG.h) };
     const n0 = (v) => (v === null ? '--' : String(Math.round(v)));
     const ROW = 98;
 
@@ -106,6 +106,8 @@ function create(o) {
         T.nav.set('nav', (cv) => { pill(cv, 0, 0, 270, SEG.h, '版面與圖層'); pill(cv, 290, 0, 270, SEG.h, '設定'); });
         g.pic(T.seg, 0, SEG.y); g.pic(T.nav, COL, SEG.y);
         m.pages.forEach((p, i) => g.hit('page_' + p[0], i * step, SEG.y, step, SEG.h));
+        T.zero.set(String(!!m.asking), (cv) => { cv.roundRect(0, 0, 150, 56, 28, m.asking ? '#5a2320' : C.bar); cv.text(m.asking ? '確定歸零' : '歸零', 75, 37, 26, m.asking ? '#ffb4ae' : C.text, { align: 'center' }); });
+        g.pic(T.zero, COL + 76, 404); g.hit('trip0', COL + 66, 394, 170, 76);
         g.hit('layout', COL, SEG.y, 270, SEG.h); g.hit('settings', COL + 290, SEG.y, 270, SEG.h);
     }
 

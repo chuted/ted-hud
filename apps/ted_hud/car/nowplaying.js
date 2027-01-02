@@ -197,7 +197,7 @@ class NowPlaying {
                 const handlers = {};
                 fields.forEach((f) => { handlers[f] = (v) => this._put(d.iface, inst, f, v); });
                 try {
-                    const sub = await this.signals.watch(d.iface, inst, handlers, this.log, { pollMs: 30000 });
+                    const sub = await this.signals.watch(d.iface, inst, handlers, this.log, { pollMs: 30000, paused: () => this.paused });
                     row.sub = sub;
                     row.error = sub && sub.error ? sub.error : '';
                 } catch (e) {
@@ -209,6 +209,9 @@ class NowPlaying {
         this.timer = setInterval(() => { this.subs.forEach((r) => { if (r.sub) r.available = !!r.sub.available; }); }, 1000);
         if (this.timer.unref) this.timer.unref();
     }
+
+    /** ted_hud: the car is off: nothing is read until it is on again. */
+    pause(on) { this.paused = !!on; }
 
     stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
 

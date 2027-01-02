@@ -26,14 +26,14 @@ const MCP = require(path.join(dir, 'music_cluster.js')).place;
 const { Canvas } = require(path.join(kit, 'canvas.js')), { HanziCanvas, letters } = require(path.join(dir, 'hanzi.js')), { Lines } = require(path.join(dir, 'lines.js'));
 const vals = {}; spec.settings.forEach((s) => { vals[s.key] = s.default; });
 vals.welcome = true;
-const logs = [], W = {}, clicks = {}; let onSet, draw, page, own = false; const hits = {};
+const pollers = [], logs = [], W = {}, clicks = {}; let onSet, draw, page, own = false; const hits = {};
 const log = {}; ['info', 'warn', 'error'].forEach((k) => { log[k] = (m) => logs.push(k + ' ' + m); });
 const M = 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer';
 const ctx = { log, dataDir: dir, theme: () => ({ bg: '#000000', accent: '#ffffff', text: '#ffffff', dim: '#888888' }),
     settings: { get: (k) => vals[k], onChange(f) { onSet = f; }, set(k, v) { vals[k] = v; onSet(k); }, item: (k) => spec.settings.find((s) => s.key === k), display(k) { const s = this.item(k), o = (s.options || []).find((x) => x[0] === vals[k]); return o ? o[1] : String(vals[k]); }, cycle(k) { const s = this.item(k); this.set(k, s.type === 'bool' ? !vals[k] : s.options[(s.options.findIndex((x) => x[0] === vals[k]) + 1) % s.options.length][0]); } }, hideButton() {},
     ui: { onClick(n, f) { clicks[n] = f; }, async image(n, cv) { page = cv; } }, canvas: (w, h) => { const c = new Canvas(w, own ? h + 51 : h); if (own) { c.own = true; c.extra = 51; c.place = { scale: 1.165, ox: 70, oy: 50 }; c.target = (x, y, w2, h2, run, key) => { hits[key] = run; if (x < 0 || y < 0 || x + w2 > w || y + h2 > h + 60) hits.bad = key; return c; }; } c.clear('#000000'); return c; }, loop(n, f, fn) { draw = fn; },
     signals: { loadConfig: (i) => (i === M ? { instances: ['CarPlayMedia'], fields: { currentItemMetadata: {}, currentItemTime: {}, playerState: {}, playbackSpeed: {} } } : /CarPlayManager/.test(i) ? { instances: ['CarPlayManagerInst1'], fields: { projectedGuidanceActive: {} } } : null),
-        async watch(i, n, h) { W[i.split('.').pop()] = h; return { available: true }; } } };
+        async watch(i, n, h, l, o) { W[i.split('.').pop()] = h; if (o && o.pollMs) pollers.push(o); return { available: true }; } } };
 const pad = 'x'.repeat(200);
 const meta = (t, a, al) => W.MediaPlayer.currentItemMetadata([{ key: 'COVER_FILE', value: { stringValue: '/' + pad } }, { key: 'ARTIST', value: { stringValue: a } }, { key: 'ALBUM', value: { stringValue: al || '' } }, { key: 'TITLE', value: { stringValue: t } }]);
 const layer = () => { const c = global.CR; if (!c) return null; const k = Object.keys(c.L); return k.length ? c.L[k[0]] : null; };
@@ -103,6 +103,27 @@ const same = (a, b) => a && b && a.equals(b);
     await tap('done'); await tap('settings'); if (OUT) fs.writeFileSync(path.join(OUT, '23-settings.png'), page.png());
     const c1st = vals.colour; await tap('set_colour'); ok(vals.colour !== c1st, 'a setting changes with a press'); vals.colour = c1st;
     await tap('layout'); await wait(2600); ok(true, 'left while editing'); await draw(); ok(!hits.bad, 'every button on the screen ' + (hits.bad || '')); await tap('done'); own = false;
+    // the trip: to zero by hand (two presses) and by itself after standing
+    const sp = (k) => W.Vehicle2.statusCarSpeed2({ speedVehicleCentreOfGravity: k * 64 });
+    const texts = () => { const t = []; const c = ctx.canvas; ctx.canvas = (w, h) => { const cv = c(w, h), f = cv.text; cv.text = function (x) { t.push(String(x)); return f.apply(this, arguments); }; return cv; }; return () => { ctx.canvas = c; return t; }; };
+    const km = async () => { await wait(330); const g = texts(); await draw(); return parseFloat(g().filter((x) => / km$/.test(x))[0]); };
+    const real = Date.now; let skip = 0; Date.now = () => real() + skip;
+    const drive = (n) => { for (let i = 0; i < n; i++) { skip += 1000; sp(90); } };
+    own = true; drive(80); const d1 = await km(); ok(d1 > 1.5, 'the trip counts: ' + d1 + ' km');
+    hits.trip0(); await wait(30); await draw(); if (OUT) fs.writeFileSync(path.join(OUT, '24-zero.png'), page.png()); ok(await km() === d1, 'one press keeps it'); hits.trip0(); ok(await km() === 0, 'two presses: zero');
+    drive(80); hits.trip0(); skip += 4000; hits.trip0(); ok(await km() > 1.5, 'two presses far apart keep it'); skip += 4000;
+    sp(0); skip += 20 * 60000; sp(30); ok(await km() > 1.5, '20 minutes standing: the same trip'); skip += 31 * 60000; sp(30); ok(await km() < 0.1, '31 minutes: a new one');
+    vals.tripReset = '0'; onSet('tripReset'); drive(80); skip += 9e6; sp(30); ok(await km() > 1.5, 'switched off: never by itself'); vals.tripReset = '30'; onSet('tripReset');
+    // the car off: nothing drawn, read or sent
+    sp(0); skip += 6000; meta('還在播放', '周杰倫'); await wait(700); ok(!!layer(), 'on the HUD before the car goes off');
+    const P = pollers.slice(); ok(P.length > 0 && P.every((o) => !o.paused()), 'reads run while on');
+    const quiet = async (what) => { const c = global.CR; await wait(300); ok(c.closed && !layer(), what + ': layer dropped, connection closed'); ok(P.every((o) => o.paused()), what + ': reads stopped');
+        let n = 0; const st = c.status; c.status = function () { n++; return st.apply(this, arguments); }; meta('車外的歌 ' + what, '周杰倫'); page = null; await draw(); await wait(2500); ok(n === 0 && global.CR === c && !page, what + ': 2.5 s of silence, a new song included'); };
+    W.Lifecycle.powerStateDetailed('SLEEPDELAY_MODE_USER_OFF'); await quiet('head unit off');
+    W.Lifecycle.powerStateDetailed('FULL_ON_USER_ON'); await wait(900); ok(!!layer() && P.every((o) => !o.paused()), 'on again: back by itself');
+    W.VehicleCondition.VehicleCondition({ statusConditionVehicle: 'PARKEN_BN_IO' }); await quiet('locked and left');
+    sp(20); await wait(900); ok(!!layer(), 'moving: on, whatever the car state says');
+    W.VehicleCondition.VehicleCondition({ statusConditionVehicle: 'FAHREN' }); await wait(300); ok(!!layer(), 'driving'); Date.now = real; own = false;
     vals.hud = false; onSet('hud'); await wait(300); ok(global.CR.closed || !layer(), 'off: the layer is gone');
     const errs = logs.filter((l) => /^(error|warn)/.test(l) && !/no config|null$/.test(l)); ok(!errs.length, 'no errors in the log ' + errs.join(' | '));
     ok(!logs.some((l) => /測試歌詞|周杰倫/.test(l)), 'the log never holds the lyrics');

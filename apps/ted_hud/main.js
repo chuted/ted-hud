@@ -17,6 +17,7 @@ const record = require('./kit/record');
 const FS = require('./kit/fullscreen');
 const G = require('./kit/gauges');
 const { HudClaim } = require('./kit/hud_claim');
+const { watchCondition, watchPower, isParked } = require('./kit/condition');
 const NP = require('./nowplaying');
 const MC = require('./music_cluster');
 const { Lines } = require('./lines');
@@ -25,7 +26,7 @@ const home = require('./home');
 const Pages = require('./pages');
 const { HanziCanvas, letters } = require('./hanzi');
 
-const APP = 'ted_hud', VERSION = '0.4.0';
+const APP = 'ted_hud', VERSION = '0.4.1';
 const IFACES = [
     { iface: 'de.bmw.infotainment.a4a.carplay.CarPlayManager', instances: ['CarPlayManagerInst1'] },
     { iface: 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer', instances: [] },
@@ -62,7 +63,7 @@ mgu.run({
             const setPage = (p) => { page = p; log.info('page: ' + p); };
             car.onDouble = guard('menu button', () => { if (settings.get('wheel') !== false) { setPage(PAGES[(PAGES.indexOf(page) + 1) % PAGES.length]); hudTick(); } });
             // the welcome: once a start, only standing still, and only if the HUD comes up soon enough
-            const born = Date.now();
+            let born = Date.now();
             let welcomeAt = 0, welcomed = false;
             const welcomeTick = (now) => {
                 if (welcomed) return null;
@@ -137,7 +138,7 @@ mgu.run({
                 if (/^CarPlayManager\//.test(key) && /\.projectedGuidanceActive$/.test(key)) { const e = np.store.get(key); guide.carplay = e ? e.value : null; pushGuide(); return; }
                 const n = lines.count;
                 follow();
-                if (lines.count !== n) hudTick();        // a new line: shown now, not at the next tick
+                if (lines.count !== n && !off) hudTick();        // a new line: shown now, not at the next tick
             }));
             GUIDE.forEach((g) => {
                 const h = {};
@@ -145,12 +146,35 @@ mgu.run({
                 ctx.signals.watch(g[0], g[1], h, log).catch(() => {});
             });
             lines.setSource(settings.get('source') || 'auto');
-            setInterval(guard('hud', hudTick), 250);
+            /* ---------- the car off: nothing drawn, read or sent, so it can sleep ---------- */
+            // off: the head unit says nobody uses it, or the car that it is locked and left. Neither said: on, as before.
+            // A car that moves is never off, whatever the two say.
+            const state = { power: true, parked: false };
+            let off = false, timer = null;
+            const run = (on) => { if (on && !timer) timer = setInterval(guard('hud', () => { if (!off) hudTick(); }), 250); else if (!on && timer) { clearInterval(timer); timer = null; } };
+            const offCheck = guard('car state', () => {
+                const v = car.speed(), now = (!state.power || state.parked) && !(v !== null && v > 3);
+                if (now === off) return;
+                off = now;
+                np.pause(off); run(!off);
+                if (off) { demo = null; view = 'home'; warn = null; mh.close(); log.info('the car is off: HUD and reads stopped'); return; }
+                log.info('the car is on again');
+                born = Date.now(); welcomeAt = 0; welcomed = false;      // a new drive: the welcome again
+                car.checkTrip();
+                hudTick();
+            });
+            car.onSpeed = () => { if (off) offCheck(); };
+            watchPower(ctx.signals, log, (on) => { state.power = on; offCheck(); });
+            watchCondition(ctx.signals, log, (n) => { state.parked = isParked(n); offCheck(); });
+            const tripGap = () => { car.tripGap = (Number(settings.get('tripReset')) || 0) * 60000; };
+            tripGap();
+            run(true);
             settings.onChange(guard('settings', (k) => {
+                if (k === 'tripReset') tripGap();
                 if (k === 'navShow') pushGuide();
                 if (k === 'source') lines.setSource(settings.get('source') || 'auto');
                 if (view === 'home' && ['posX', 'posY', 'scale', 'layer', 'lines', 'colour'].indexOf(k) >= 0) startDemo();      // seen on the glass at once
-                hudTick();
+                if (!off) hudTick();
             }));
             ui.onClick('BTN_TEST', guard('test', startDemo));
             ui.onClick('BTN_NEXT', guard('page', () => { setPage(PAGES[(PAGES.indexOf(page) + 1) % PAGES.length]); hudTick(); }));
@@ -184,6 +208,10 @@ mgu.run({
             const taps = { test: guard('test', () => { startDemo(); forced = true; }) };
             PAGES.forEach((p) => { taps['page_' + p] = choose(p); });
             const go = (v) => guard('view', () => { view = v; demo = null; pushGuide(); hudTick(); forced = true; });
+            // the trip to zero: a second press within 3 s, so a stray touch keeps it
+            let askAt = 0;
+            const asking = () => Date.now() - askAt < 3000;
+            taps.trip0 = guard('trip reset', () => { if (asking()) { askAt = 0; car.resetTrip(); log.info('trip: set to zero'); hudTick(); } else askAt = Date.now(); forced = true; });
             taps.layout = go('layout'); taps.settings = go('settings'); taps.done = go('home');
             // the layout: each press saved, and on the glass at once
             const move = (dx, dy, dk) => guard('move', () => {
@@ -199,13 +227,14 @@ mgu.run({
             taps.smaller = move(0, 0, -10); taps.bigger = move(0, 0, 10);
             taps.reset = guard('reset', () => { settings.set('posX', 0); settings.set('posY', 0); settings.set('scale', 100); settings.set('layer', 'normal'); hudTick(); forced = true; });
             Object.keys(LAYER_NAMES).forEach((l) => { taps['layer_' + l] = guard('layer', () => { settings.set('layer', l); hudTick(); forced = true; }); });
-            const KEYS = ['hud', 'navShow', 'lines', 'colour', 'hold', 'wheel', 'welcome', 'alerts', 'source'];
+            const KEYS = ['hud', 'navShow', 'lines', 'colour', 'hold', 'wheel', 'welcome', 'alerts', 'tripReset', 'source'];
             KEYS.forEach((k) => { taps['set_' + k] = guard('setting', () => { settings.cycle(k); forced = true; }); });
             const rows = () => KEYS.map((k) => { const s = settings.item(k); return [k, s ? s.label : k, s && s.type === 'bool' ? (settings.get(k) ? '開' : '關') : settings.display(k)]; });
             FS.setup(ctx);                              // the bar's buttons are on the page
             // the kit asks up to 60 times a second; nothing here moves, so 3 looks a second are plenty
             ctx.loop('MAIN', 3, guard('draw', async () => {
                 const t = Date.now();
+                if (off) return;
                 if (!forced && t - looked < 320 && t >= looked) return;
                 looked = t; forced = false;
                 const src = demo || lines, n = src.lines.length, ty = car.tyres.value(), ls = lineState();
@@ -216,7 +245,7 @@ mgu.run({
                     top: song && ls[0] === C.on && playing ? [C.on, [song.artist, song.album].filter(Boolean).join('　') || '正在播放'] : song && !playing ? songState() : ls,
                     hud: hudState(), page, pages: PAGES.map((p) => [p, PAGE_NAMES[p]]), taps,
                     tyres: ['FL', 'FR', 'RL', 'RR'].map((c) => (ty ? [Tyres.fmtP(ty.p[c], 'bar'), Tyres.toneOf(ty.p[c], ty.tgt[c])] : ['--', null])),
-                    coolant: car.coolant(), oil: car.oil(), km: car.trip.m / 1000, min: Math.floor(car.trip.ms / 60000),
+                    coolant: car.coolant(), oil: car.oil(), km: car.trip.m / 1000, min: Math.floor(car.trip.ms / 60000), asking: asking(),
                 }));
             }));
 

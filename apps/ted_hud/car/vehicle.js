@@ -23,12 +23,20 @@ function pressed(v) {
 
 class Vehicle {
     constructor(log, now) {
-        this.log = log; this.now = now || Date.now;
+        this.log = log; this.now = now || (() => Date.now());
         this.v = {}; this.at = {};
         this.tyres = new Tyres(log, null);
-        this.trip = { m: 0, ms: 0, moving: 0 }; this.lastSpeed = null;
+        this.resetTrip(); this.lastSpeed = null;
+        this.tripGap = 0; this.movedAt = 0;          // a new trip after standing this long (ms, 0: never)
         this.over = {}; this.active = {};
         this.down = false; this.pressAt = -1e9; this.onDouble = null;
+    }
+    resetTrip() { this.trip = { m: 0, ms: 0, moving: 0 }; }
+    /** A new trip if the car last moved longer than tripGap ago; true when it did. */
+    checkTrip() {
+        if (!this.tripGap || !this.movedAt || this.now() - this.movedAt < this.tripGap) return false;
+        this.movedAt = 0; this.resetTrip(); this.log.info('trip: a new one');
+        return true;
     }
     _put(k, v) { this.v[k] = v; this.at[k] = this.now(); }
     _get(k, age) { return num(this.v[k]) && this.now() - this.at[k] < age ? this.v[k] : null; }
@@ -40,6 +48,7 @@ class Vehicle {
         if (!num(raw) || raw >= 65535) return;
         const kmh = raw * 0.015625, now = this.now(), l = this.lastSpeed;
         if (kmh > 320) return;
+        if (kmh > 1) { this.checkTrip(); this.movedAt = now; }
         if (l && now - l.t < 3000) {
             const dt = now - l.t, m = (kmh + l.v) / 2 / 3.6 * dt / 1000;
             this.trip.m += m; this.trip.ms += dt;
@@ -47,6 +56,7 @@ class Vehicle {
         }
         this.lastSpeed = { v: kmh, t: now };
         this._put('speed', kmh);
+        if (this.onSpeed) this.onSpeed();
     }
     feedTemps(v) {
         if (!v) return;
